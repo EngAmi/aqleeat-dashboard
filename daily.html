@@ -181,6 +181,12 @@ input.t:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold);
       <label class="l" for="f_note" style="margin-top:0">ملاحظة <span style="color:var(--muted);font-size:12.5px">(اختياري، مثلاً اعتراض اتكرر النهارده)</span></label>
       <textarea id="f_note" rows="2" maxlength="500"></textarea>
     </div>
+
+    <div class="card">
+      <label class="l" for="f_bl" style="margin-top:0">🚫 أرقام مسيئة أو غير جادة <span style="color:var(--muted);font-size:12.5px">(اختياري)</span></label>
+      <small style="display:block;color:var(--muted);font-size:12.5px;margin:-2px 0 8px">رقم في كل سطر، بكود الدولة زي ما ظاهر في واتساب (مثلاً 966501234567). الأرقام دي بتتشال من إعلاناتنا.</small>
+      <textarea id="f_bl" rows="3" maxlength="20000" dir="ltr" inputmode="tel" placeholder="966501234567"></textarea>
+    </div>
   </div>
 
   <!-- done -->
@@ -313,6 +319,8 @@ async function loadDay(){
       regs = (out.regs || []).map(x => ({last4:x.last4||'', video_id:x.video_id||'', payment_method:x.payment_method||'', for_whom:x.for_whom||''}));
     }
   } catch(e){}
+  $('f_bl').value = '';
+  try { const bl = await rpc('rep_blacklist_get', {p_rep: me.rep_id, p_date: selDate}); if (Array.isArray(bl)) $('f_bl').value = bl.join('\n'); } catch(e){}
   renderRegs(); checkNums();
 }
 
@@ -387,7 +395,15 @@ async function submitDay(){
     const out = await rpc('rep_submit_day', {p_rep:me.rep_id, p_date:selDate, p_new:v[0], p_no_reply:v[1], p_engaged:v[2], p_price:v[3], p_objection:v[4], p_payment:v[5],
       p_note:$('f_note').value, p_regs: regs.map(r => ({last4:r.last4, video_id:Number(r.video_id), payment_method:r.payment_method, for_whom:r.for_whom}))});
     if (!out.ok) return showMsg('err', '✖ ' + esc(out.error));
-    $('doneTxt').innerHTML = `تقرير يوم <b>${dShort(selDate)}</b> وصل.<br>لو عايز تعدّل، ابعت تاني لنفس اليوم.`;
+    let blNote = '';
+    try {
+      const bl = await rpc('rep_blacklist_set', {p_rep:me.rep_id, p_date:selDate, p_phones:$('f_bl').value});
+      if (bl && bl.ok){
+        if (bl.saved) blNote += `<br>🚫 ${bl.saved} رقم مسيء اتسجل.`;
+        if (bl.bad && bl.bad.length) blNote += `<br>⚠️ الأرقام دي ماتسجلتش (لازم بكود الدولة): ${bl.bad.map(esc).join('، ')}`;
+      } else if (bl) blNote = '<br>⚠️ الأرقام المسيئة ماتسجلتش: ' + esc(bl.error || '');
+    } catch(e){ blNote = '<br>⚠️ التقرير وصل، بس الأرقام المسيئة ماتسجلتش. ابعت تاني.'; }
+    $('doneTxt').innerHTML = `تقرير يوم <b>${dShort(selDate)}</b> وصل.<br>لو عايز تعدّل، ابعت تاني لنفس اليوم.` + blNote;
     $('dNew').textContent = v[0]; $('dPaid').textContent = out.regs;
     $('saved').style.display = 'block';
     go('done');
