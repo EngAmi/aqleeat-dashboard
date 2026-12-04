@@ -369,7 +369,7 @@ function renderRegs(){
       </select>
       <div class="lb">طريقة الدفع</div><div class="chips">${chips(i,'payment_method',PAY)}</div>
       <div class="lb">الكورس لمين؟</div><div class="chips">${chips(i,'for_whom',WHOM)}</div>
-      <div class="lb">آخر 4 أرقام من موبايله (اختياري)</div>
+      <div class="lb">آخر 4 أرقام من موبايله <span style="color:#c0392b">*</span></div>
       <input type="text" inputmode="numeric" maxlength="4" placeholder="1234" value="${esc(r.last4)}" oninput="this.value=this.value.replace(/\\D/g,'');setR(${i},'last4',this.value)">
     </div>`).join('');
   $('pc').textContent = regs.length;
@@ -388,7 +388,7 @@ async function submitDay(){
     const card = document.querySelectorAll('.payer')[i];
     if (!r.video_id) return failAt(card, `رقم ${i+1}: اختار جه من أنهي فيديو (لو مش عارف اختار "مش عارف").`);
     if (!r.payment_method) return failAt(card, `رقم ${i+1}: اختار طريقة الدفع.`);
-    if (r.last4 && !/^\d{4}$/.test(r.last4)) return failAt(card, `رقم ${i+1}: آخر 4 أرقام لازم يكونوا 4.`);
+    if (!/^\d{4}$/.test(r.last4 || '')) return failAt(card, `رقم ${i+1}: اكتب آخر 4 أرقام من موبايل المشترك (إجباري).`);
   }
   const btn = $('send'); btn.disabled = true; btn.textContent = 'جاري الإرسال…';
   try {
