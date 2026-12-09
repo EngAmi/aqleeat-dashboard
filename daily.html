@@ -129,6 +129,47 @@ input.t:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold);
 </style>
 </head>
 <body>
+<script>
+/* تحديث تلقائي: لو اترفعت نسخة أحدث من الصفحة، تتحدّث لوحدها من غير Ctrl+F5.
+   مع كل رفع جديد للصفحة لازم رقم BUILD يتغيّر. */
+(function(){
+  const BUILD = '2026-12-09.3';
+  const t0 = Date.now(), KEY = 'aq_upd_' + location.pathname;
+  let last = 0, dirty = false;
+  ['input','keydown','pointerdown'].forEach(e => document.addEventListener(e, () => { dirty = true; }, true));
+  const go = (v, unique) => { const q = new URLSearchParams(location.search); q.set('v', v); if (unique) q.set('t', Date.now()); location.replace(location.pathname + '?' + q + location.hash); };
+  // ماينفعش يحدّث لوحده لو حد لمس الصفحة أو فيه خانة متكتب فيها حاجة
+  const busy = () => dirty || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '')
+    || [...document.querySelectorAll('input,textarea')].some(x => x.type !== 'hidden' && x.value);
+  function banner(v){
+    if (document.getElementById('aqUpd')) return;
+    const b = document.createElement('div'); b.id = 'aqUpd';
+    b.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99;background:#c9a24a;color:#fff;padding:10px 14px;text-align:center;font:600 14px Tahoma,Arial,sans-serif;direction:rtl;box-shadow:0 2px 8px rgba(0,0,0,.2)';
+    b.innerHTML = 'فيه نسخة جديدة من الصفحة. ';
+    const btn = document.createElement('button');
+    btn.textContent = 'حدّث دلوقتي';
+    btn.style.cssText = 'margin-inline-start:8px;background:#fff;color:#0d4f4f;border:none;border-radius:8px;padding:5px 12px;font:700 13px Tahoma,Arial,sans-serif;cursor:pointer';
+    btn.onclick = () => go(v, true);
+    b.appendChild(btn); document.body.appendChild(b);
+  }
+  async function check(auto){
+    last = Date.now();
+    try {
+      const r = await fetch(location.pathname + '?nc=' + Date.now(), {cache: 'no-store'});
+      if (!r.ok) return;
+      const m = (await r.text()).match(/const BUILD = '([\d.-]+)'/);
+      if (!m || m[1] === BUILD) return;
+      let tried = null; try { tried = sessionStorage.getItem(KEY); } catch(e){}
+      // أول ما الصفحة تفتح (قبل ما حد يكتب حاجة) تتحدّث لوحدها مرة واحدة؛ غير كده يظهر شريط
+      const triedUrl = new URLSearchParams(location.search).get('v') === m[1];
+      if (auto && Date.now() - t0 < 4000 && tried !== m[1] && !triedUrl && !busy()){ try { sessionStorage.setItem(KEY, m[1]); } catch(e){} return go(m[1]); }
+      banner(m[1]);
+    } catch(e){}
+  }
+  check(true);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && Date.now() - last > 60000) check(false); });
+})();
+</script>
 <div class="top">
   <div class="org">مؤسسة التدريبات العقلية</div>
   <h1>تقرير آخر اليوم</h1>
