@@ -68,7 +68,7 @@ tr.dim td{color:#98a6ad}
 .st-bad{color:var(--red);background:var(--red-light);border-radius:4px;padding:3px 8px;font-size:13px;white-space:nowrap}
 .st-warn{color:#9a7b1f;background:var(--gold-light);border-radius:4px;padding:3px 8px;font-size:13px;white-space:nowrap}
 .st-wait{color:#7a8a92;background:var(--alt);border-radius:4px;padding:3px 8px;font-size:13px;white-space:nowrap}
-td.over{color:var(--red);font-weight:700}td.under{color:var(--green);font-weight:700}
+tr.missred td{background:var(--red-light)}tr.missred td.name{color:var(--red);font-weight:700}td.over{color:var(--red);font-weight:700}td.under{color:var(--green);font-weight:700}
 .empty{color:var(--muted);padding:18px;text-align:center}
 .footer{font-size:12px;color:var(--muted);text-align:center;margin-top:10px;line-height:1.9}
 @media(max-width:800px){.cards{grid-template-columns:repeat(2,1fr)}}
@@ -197,6 +197,14 @@ td.over{color:var(--red);font-weight:700}td.under{color:var(--green);font-weight
 
   <!-- ======== تقرير المناديب اليومي ======== -->
   <div class="tab" id="tab-repday">
+    <div class="panel" id="rdMiss">
+      <h3>📋 التقارير الناقصة <span id="rdMissSum" style="font-size:13px;font-weight:normal;color:var(--muted)"></span></h3>
+      <div class="hint" id="rdMissHint"></div>
+      <div class="tbl-scroll"><table>
+        <thead><tr><th>المندوب</th><th>الأيام الناقصة (يقدر يملاها)</th><th>ورا بعض</th><th>ناقص من البداية</th><th>آخر تقرير</th></tr></thead>
+        <tbody id="rdMissBody"></tbody>
+      </table></div>
+    </div>
     <div class="alerts" id="rdAlerts"><h4>⚠ تنبيهات المناديب</h4><ul id="rdAlertList"></ul></div>
     <div class="panel">
       <h3>تقرير آخر اليوم — ملخص كل مندوب</h3>
@@ -669,17 +677,18 @@ function renderHealthBanner(today){
 }
 
 /* ---------- تقرير المناديب اليومي ---------- */
-let rd = {rows:[], vids:[], alerts:[], regs:[], start:null, range:7, from:null, end:null};
+let rd = {rows:[], vids:[], alerts:[], regs:[], miss:[], start:null, range:7, from:null, end:null};
 async function loadReps(){
   try {
-    const [rows, vids, alerts, cfg, regsList] = await Promise.all([
+    const [rows, vids, alerts, cfg, regsList, miss] = await Promise.all([
       q('rep_daily_v1?select=*&order=date.desc'),
       q('rep_video_v1?select=*'),
       q('rep_alerts_v1?select=*'),
       q('config?select=value&key=eq.rep_daily_start'),
-      q('rep_regs_v1?select=*&order=date.desc,created_at.desc')
+      q('rep_regs_v1?select=*&order=date.desc,created_at.desc'),
+      q('rep_missing_v1?select=*').catch(() => null)
     ]);
-    rd.rows = rows; rd.vids = vids; rd.alerts = alerts; rd.start = cfg[0] ? cfg[0].value : null; rd.regs = regsList;
+    rd.rows = rows; rd.vids = vids; rd.missFailed = !Array.isArray(miss); rd.miss = miss || []; rd.alerts = rd.missFailed ? alerts : alerts.filter(a => a.kind !== 'missing_report'); rd.start = cfg[0] ? cfg[0].value : null; rd.regs = regsList;
     renderReps();
   } catch(e){
     document.getElementById('rdBody').innerHTML = `<tr><td colspan="12" class="empty">تعذّر تحميل تقارير المناديب (${e.message})</td></tr>`;
@@ -699,6 +708,7 @@ function renderReps(){
   const pr = rd.regs.filter(r => r.date >= ef && r.date <= end);
   document.getElementById('rdRegs').innerHTML = pr.length ? pr.map(r => `<tr><td>${dShort(r.date)}</td><td class="name">${esc2(r.rep_name)}</td><td>${esc2(r.video || '—')}</td><td>${esc2(r.audience || '—')}</td><td>${esc2(r.payment_method || '—')}</td><td>${esc2(r.for_whom || '—')}</td><td>${esc2(r.last4 || '—')}</td></tr>`).join('')
     : '<tr><td colspan="7" class="empty">مفيش حد دفع في الفترة دي.</td></tr>';
+  renderMissing();
   // alerts
   const box = document.getElementById('rdAlerts');
   if (rd.alerts.length){
@@ -742,6 +752,23 @@ function renderReps(){
     ${r.reported ? `<td>${fmtInt(r.new_convs)}</td><td>${fmtInt(r.no_reply)}</td><td>${r.engaged == null ? '—' : fmtInt(r.engaged)}</td><td>${fmtInt(r.reached_price)}</td><td>${fmtInt(r.price_objection)}</td><td>${fmtInt(r.got_payment)}</td>` : '<td colspan="6"><span class="st-wait">ماسلّمش</span></td>'}
     <td><b>${fmtInt(r.regs)}</b></td><td>${r.spend == null ? '—' : fmtMoney(r.spend)}</td><td style="white-space:normal;text-align:right;max-width:260px">${esc2(r.note || '')}</td></tr>`).join('')
     : '<tr><td colspan="12" class="empty">—</td></tr>';
+}
+/* التقارير الناقصة: أحمر = تقريرين ورا بعض أو أكتر، أو 3 ناقصين أو أكتر في آخر أسبوع */
+function renderMissing(){
+  if (rd.missFailed){ setText('rdMissSum', ''); setText('rdMissHint', ''); document.getElementById('rdMissBody').innerHTML = '<tr><td colspan="5" class="empty">تعذّر تحميل التقارير الناقصة — حدّث الصفحة.</td></tr>'; return; }
+  const m = rd.miss.filter(x => N(x.missing_recent) > 0 || N(x.streak) > 0)
+    .map(x => ({...x, red: N(x.streak) >= 2 || N(x.missing_recent) >= 3}))
+    .sort((a, b) => (b.red - a.red) || (N(b.streak) - N(a.streak)) || (N(b.missing_recent) - N(a.missing_recent)));
+  const back = rd.miss[0] ? N(rd.miss[0].backfill_days) : 7, reds = m.filter(x => x.red).length;
+  setText('rdMissSum', m.length ? `· ${m.length} مندوب ناقصهم تقارير، منهم ${reds} محتاجين متابعة` : '');
+  setText('rdMissHint', `آخر ${back} أيام قبل النهارده. تقرير امبارح مش بيتحسب ناقص قبل 6 الصبح. المندوب بيشوف أيامه الناقصة أول ما يفتح صفحة التقرير ويقدر يملاها. بالأحمر: فاته تقريرين ورا بعض أو أكتر، أو 3 تقارير أو أكتر في آخر ${back} أيام.`);
+  document.getElementById('rdMissBody').innerHTML = m.length ? m.map(x => `<tr${x.red ? ' class="missred"' : ''}>
+      <td class="name">${x.red ? '🔴 ' : ''}${esc2(x.rep_name)}</td>
+      <td style="white-space:normal">${(x.missing_dates || []).map(dShort).join('، ') || '—'}</td>
+      <td>${N(x.streak) >= 2 ? '<b>' + x.streak + ' أيام</b>' : (N(x.streak) || '—')}</td>
+      <td>${fmtInt(x.missing_total)} من ${fmtInt(x.expected_total)}</td>
+      <td>${x.last_report ? dShort(x.last_report) : 'ولا مرة'}</td></tr>`).join('')
+    : '<tr><td colspan="5" class="empty">✓ كل المناديب مسلّمين تقاريرهم.</td></tr>';
 }
 function downloadCsv(name, header, rows){
   const cell = v => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };

@@ -58,10 +58,24 @@ input.t:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold);
 .primary{width:100%;padding:14px;background:var(--navy);color:#fff;border:none;border-radius:12px;font-size:16px;font-weight:700;margin-top:14px}
 
 /* date */
-.seg{display:grid;grid-template-columns:repeat(4,1fr);background:var(--page);border-radius:12px;padding:4px;gap:4px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);background:var(--page);border-radius:12px;padding:4px;gap:4px}
 .seg button{border:none;background:none;border-radius:9px;padding:8px 2px;font-size:13.5px;line-height:1.35}
 .seg button small{display:block;color:var(--muted);font-size:11.5px}
 .seg button.on{background:#fff;color:var(--navy);font-weight:700;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+.seg button.miss{position:relative}
+.seg button.miss::after{content:"";position:absolute;top:5px;left:6px;width:8px;height:8px;border-radius:50%;background:var(--red)}
+
+/* missing reports */
+.owed{background:var(--red-soft);border:1.5px solid #f1c1bb}
+.owed h3{color:var(--red);font-size:16px;margin-bottom:4px}
+.owed p{font-size:13px;color:var(--ink);line-height:1.7;margin-bottom:10px}
+.owed .days{display:flex;flex-direction:column;gap:8px}
+.owed .days button{display:flex;align-items:center;justify-content:space-between;background:#fff;border:1.5px solid var(--red);color:var(--red);border-radius:12px;padding:11px 14px;font-size:15px;font-weight:700;text-align:right}
+.owed .days button.on{background:var(--red);color:#fff}
+.owed .days button span{font-size:13px;font-weight:normal}
+.owed.allok{background:var(--green-soft);border-color:#bfe3cc}
+.owed.allok h3{color:var(--green);margin:0}
+.next{display:block;width:100%;margin-top:14px;padding:13px;background:var(--red);color:#fff;border:none;border-radius:12px;font-size:15px;font-weight:700}
 
 /* funnel numbers */
 .saved{display:none;background:var(--gold-soft);border:1px solid var(--gold);color:#7a5c12;border-radius:10px;padding:9px 11px;font-size:13px;margin-bottom:10px;line-height:1.6}
@@ -154,6 +168,7 @@ input.t:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold);
 
   <!-- 3: form -->
   <div id="sForm" class="hidden">
+    <div class="card owed hidden" id="owed"></div>
     <div class="card">
       <div class="step" style="margin-bottom:10px"><div class="n">3</div><h3>التقرير عن يوم</h3></div>
       <div class="seg" id="dates"></div>
@@ -195,6 +210,7 @@ input.t:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold);
     <h2>اتبعت، شكراً!</h2>
     <p id="doneTxt"></p>
     <div class="sum"><div><b id="dNew">0</b><span>محادثة جديدة</span></div><div><b id="dPaid">0</b><span>دفعوا</span></div></div>
+    <div id="doneNext"></div>
     <button class="ghost" onclick="go('form')">تعديل التقرير</button>
   </div>
 </div>
@@ -215,7 +231,7 @@ const EXTRA_DIALS = [['🇵🇸','972'],['🇨🇦','1'],['🇬🇧','44'],['�
 const PAY = ['فودافون كاش','إنستاباي','كارت / بوابة الدفع','تحويل بنكي','تاني'];
 const WHOM = ['لنفسه','لابنه / بنته','للاتنين'];
 const F = ['f_new','f_noreply','f_eng','f_price','f_obj','f_pay'];
-let reps = [], country = null, me = null, videos = [], regs = [], selDate = null;
+let reps = [], country = null, me = null, videos = [], regs = [], selDate = null, missing = [], olderDays = [];
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -225,6 +241,8 @@ function recall(k){ try { return localStorage.getItem(k); } catch(e){ return nul
 function cairoNow(){ const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'}).formatToParts(new Date()).map(x=>[x.type,x.value])); return {date:`${p.year}-${p.month}-${p.day}`, hour:+p.hour}; }
 function addDays(s, n){ const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0,10); }
 function dShort(s){ const [y,m,d] = s.split('-'); return +d + '/' + +m; }
+const WD = ['الأحد','الاتنين','التلات','الأربع','الخميس','الجمعة','السبت'];
+function dLong(s){ return 'يوم ' + WD[new Date(s + 'T00:00:00Z').getUTCDay()] + ' ' + dShort(s); }
 async function rpc(fn, body){
   const r = await fetch(SB + 'rpc/' + fn, {method:'POST', headers:{apikey:KEY,'Content-Type':'application/json'}, body:JSON.stringify(body||{})});
   const out = await r.json(); if (!r.ok) throw new Error(out.message || ('HTTP ' + r.status)); return out;
@@ -296,22 +314,50 @@ async function start(r){
   const c = C(r.market);
   $('whoTxt').textContent = (c ? c[2] + ' ' : '') + r.name;
   const now = cairoNow();
-  const labels = ['النهارده','امبارح','من يومين','من 3 أيام'];
   const def = now.hour < 6 ? 1 : 0;   // بعد نص الليل: التقرير غالباً عن امبارح
-  $('dates').innerHTML = labels.map((l,i) => { const d = addDays(now.date, -i); return `<button data-d="${d}" class="${i===def?'on':''}">${l}<small>${dShort(d)}</small></button>`; }).join('');
-  $('dates').querySelectorAll('button').forEach(b => b.onclick = () => { $('dates').querySelectorAll('button').forEach(x => x.classList.toggle('on', x===b)); selDate = b.dataset.d; loadDay(); });
   selDate = addDays(now.date, -def);
+  missing = []; renderDates(); renderOwed();
   F.forEach(id => $(id).oninput = checkNums);
   go('form');
   try { videos = await rpc('rep_videos_for', {p_rep: r.rep_id}); } catch(e){ videos = []; }
   loadDay();
+  await loadMissing();
+}
+
+/* ---------- التقارير الناقصة ---------- */
+async function loadMissing(){
+  try { const m = await rpc('rep_missing_days', {p_rep: me.rep_id}); missing = Array.isArray(m) ? m : []; } catch(e){ missing = []; }
+  renderDates(); renderOwed();
+}
+function renderDates(){
+  const today = cairoNow().date;
+  const labels = ['النهارده','امبارح','من يومين','من 3 أيام'];
+  const list = labels.map((l, i) => [addDays(today, -i), l]);
+  if (selDate && !list.some(x => x[0] === selDate) && !olderDays.includes(selDate)) olderDays.push(selDate);
+  olderDays.filter(d => !list.some(x => x[0] === d)).sort().reverse().slice(0, 2).forEach(d => list.push([d, WD[new Date(d + 'T00:00:00Z').getUTCDay()]]));
+  $('dates').innerHTML = list.map(([d, l]) => `<button data-d="${d}" class="${d === selDate ? 'on' : ''} ${missing.includes(d) ? 'miss' : ''}">${l}<small>${dShort(d)}</small></button>`).join('');
+  $('dates').querySelectorAll('button').forEach(b => b.onclick = () => pickDate(b.dataset.d, false));
+}
+function renderOwed(){
+  const box = $('owed');
+  if (!missing.length){ box.className = 'card owed hidden'; box.innerHTML = ''; return; }
+  box.className = 'card owed';
+  box.innerHTML = `<h3>⚠️ عليك ${missing.length === 1 ? 'تقرير ناقص' : missing.length + ' تقارير ناقصة'}</h3>
+    <p>اضغط على اليوم واملا تقريره. لو مش فاكر الأرقام بالظبط اكتب رقم تقريبي، المهم مايفضلش اليوم فاضي.</p>
+    <div class="days">${missing.map(d => `<button class="${d === selDate ? 'on' : ''}" onclick="pickDate('${d}', true)">${dLong(d)}<span>${d === selDate ? 'بتملاه دلوقتي ✎' : 'اضغط هنا واملاه ←'}</span></button>`).join('')}</div>`;
+}
+function pickDate(d, scroll){
+  selDate = d; renderDates(); renderOwed(); if ($('sForm').classList.contains('hidden')) go('form'); else clearMsg(); loadDay();
+  if (scroll) setTimeout(() => $('f_new').scrollIntoView({behavior:'smooth', block:'center'}), 150);
 }
 
 async function loadDay(){
   clearMsg();
+  const day = selDate;   // لو المندوب غيّر اليوم قبل ما الرد يوصل، الرد القديم يتجاهل
   F.forEach(id => $(id).value = ''); $('f_note').value = ''; regs = []; $('saved').style.display = 'none';
   try {
-    const out = await rpc('rep_get_day', {p_rep: me.rep_id, p_date: selDate});
+    const out = await rpc('rep_get_day', {p_rep: me.rep_id, p_date: day});
+    if (selDate !== day) return;
     if (out.day){
       const d = out.day;
       [$('f_new').value,$('f_noreply').value,$('f_eng').value,$('f_price').value,$('f_obj').value,$('f_pay').value] = [d.new_convs,d.no_reply,d.engaged ?? '',d.reached_price,d.price_objection,d.got_payment];
@@ -319,8 +365,10 @@ async function loadDay(){
       regs = (out.regs || []).map(x => ({last4:x.last4||'', video_id:x.video_id||'', payment_method:x.payment_method||'', for_whom:x.for_whom||''}));
     }
   } catch(e){}
+  if (selDate !== day) return;
   $('f_bl').value = '';
-  try { const bl = await rpc('rep_blacklist_get', {p_rep: me.rep_id, p_date: selDate}); if (Array.isArray(bl)) $('f_bl').value = bl.join('\n'); } catch(e){}
+  try { const bl = await rpc('rep_blacklist_get', {p_rep: me.rep_id, p_date: day}); if (selDate !== day) return; if (Array.isArray(bl)) $('f_bl').value = bl.join('\n'); } catch(e){}
+  if (selDate !== day) return;
   renderRegs(); checkNums();
 }
 
@@ -406,7 +454,15 @@ async function submitDay(){
     $('doneTxt').innerHTML = `تقرير يوم <b>${dShort(selDate)}</b> وصل.<br>لو عايز تعدّل، ابعت تاني لنفس اليوم.` + blNote;
     $('dNew').textContent = v[0]; $('dPaid').textContent = out.regs;
     $('saved').style.display = 'block';
+    $('doneNext').innerHTML = '';
     go('done');
+    const sent = selDate;
+    loadMissing().then(() => {
+      const nx = missing.filter(d => d !== sent);
+      $('doneNext').innerHTML = nx.length
+        ? `<button class="next" onclick="pickDate('${nx[0]}', true)">لسه عليك تقرير ${dLong(nx[0])}${nx.length > 1 ? ' (و' + (nx.length - 1) + ' غيره)' : ''} — املاه دلوقتي ←</button>`
+        : '';
+    });
   } catch(e){ showMsg('err', '✖ الإرسال ماتمش: ' + esc(e.message) + '. جرّب تاني.'); }
   finally { btn.disabled = false; btn.textContent = 'إرسال التقرير'; }
 }
