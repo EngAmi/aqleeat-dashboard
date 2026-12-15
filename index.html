@@ -301,7 +301,7 @@ tr.missred td{background:var(--red-light)}tr.missred td.name{color:var(--red);fo
   <div class="tab" id="tab-daily">
     <div class="panel">
       <h3>السجل اليومي</h3>
-      <div class="hint">صرف اليوم بيتسحب الصبح اللي بعده — فآخر يوم بيظهر صرفه "يتسحب بكرة" لحد المزامنة.</div>
+      <div class="hint">الصرف = ميتا + جوجل (جوجل محوّل من الجنيه بسعر ثابت). صرف ميتا بيتسحب الصبح اللي بعده — فآخر يوم بيظهر "ميتا يتسحب بكرة" لحد المزامنة.</div>
       <div class="tbl-scroll"><table>
         <thead><tr>
           <th>التاريخ</th><th>تسجيلات</th><th>منها بوابة</th><th>الصرف</th><th>المحادثات</th><th>CPA اليوم</th>
@@ -362,6 +362,10 @@ function diffDays(a, b){ return Math.round((new Date(b + 'T00:00:00Z') - new Dat
 function dShort(s){ const [y,m,d] = s.split('-'); return +d + '/' + +m; }
 function setText(id, t){ document.getElementById(id).textContent = t; }
 const minDate = (a, b) => a < b ? a : b;
+// Meta spend for a b151_daily_v1 row (meta_spend added Dec 2026; spend = meta + google)
+const metaSp = r => r.meta_spend == null ? N(r.spend) : N(r.meta_spend);
+const googleSp = r => N(r.google_spend);
+let lastMetaDate = null;
 
 /* ---------- load ---------- */
 async function loadAll(){
@@ -369,10 +373,10 @@ async function loadAll(){
   banner.className = 'banner'; banner.textContent = '';
   try {
     const today = cairoToday();
-    const cfgRows = await q('config?select=key,value&key=in.(b151_start,b151_close,b151_eval_end,b151_target,b151_daily_spend_target,b150_cpa_main,b150_gw_share,b150_conv_rate,b151_alert_spend,b151_alert_days,token_expiry,campaign_start,batch_close)');
+    const cfgRows = await q('config?select=key,value&key=in.(b151_start,b151_close,b151_eval_end,b151_target,b151_daily_spend_target,b150_cpa_main,b150_gw_share,b150_conv_rate,b151_alert_spend,b151_alert_days,b151_egp_per_usd,token_expiry,campaign_start,batch_close)');
     state.cfg = Object.fromEntries(cfgRows.map(r => [r.key, r.value]));
     const accFrom = minDate(state.cfg.b151_start, addDays(today, -14));
-    const [daily, markets, sync, md, d150, acc, lines, lineDays, recon] = await Promise.all([
+    const [daily, markets, sync, md, d150, acc, lines, lineDays, recon, gads] = await Promise.all([
       q('b151_daily_v1?select=*&order=date.asc'),
       q('b151_markets_v1?select=*'),
       q('sync_runs?select=started_at,until&status=eq.success&run_mode=eq.production&order=started_at.desc&limit=1'),
@@ -381,9 +385,10 @@ async function loadAll(){
       q('meta_account_daily?select=date,account_id,spend,conv&date=gte.' + accFrom + '&order=date.desc&limit=1000'),
       q('wa_lines?select=route_id,rep_name,market,active&order=market.asc'),
       q('b151_lines_v1?select=*&date=gte.' + addDays(today, -7) + '&limit=1000'),
-      q('b151_reconcile_v1?select=*&date=gte.' + addDays(today, -7) + '&order=date.desc')
+      q('b151_reconcile_v1?select=*&date=gte.' + addDays(today, -7) + '&order=date.desc'),
+      q('google_ads_daily?select=date,cost_egp,clicks&date=gte.' + accFrom + '&order=date.desc&limit=1000').catch(() => [])
     ]);
-    Object.assign(state, {daily, markets, md, d150, acc, lines, lineDays, recon, sync: sync[0] || null});
+    Object.assign(state, {daily, markets, md, d150, acc, lines, lineDays, recon, gads, sync: sync[0] || null});
     render(today);
   } catch (e) {
     banner.className = 'banner bad';
@@ -417,8 +422,10 @@ function compute(today){
   const totalRegs = d.reduce((s, r) => s + N(r.regs), 0);
   const totalGw = d.reduce((s, r) => s + N(r.gateway_regs), 0);
   const totalSpend = d.reduce((s, r) => s + N(r.spend), 0);
-  const spent = d.filter(r => N(r.spend) > 0);
+  const spent = d.filter(r => metaSp(r) > 0);
   const lastSpend = spent.length ? spent[spent.length - 1] : null;
+  lastMetaDate = lastSpend ? lastSpend.date : null;
+  const totalGoogle = d.reduce((s, r) => s + googleSp(r), 0);
   const cpa = lastSpend && N(lastSpend.cum_regs) > 0 ? N(lastSpend.cum_spend) / N(lastSpend.cum_regs) : null;
   const convThru = lastSpend ? d.filter(r => r.date <= lastSpend.date).reduce((s, r) => s + N(r.conv), 0) : 0;
   const convRate = lastSpend && convThru > 0 ? N(lastSpend.cum_regs) / convThru * 100 : null;
@@ -429,7 +436,7 @@ function compute(today){
   const same150 = elapsed ? cum[Math.min(elapsed, cum.length) - 1] : 0;
   const expected = elapsed ? shapedTarget(cum, elapsed, totalDays, target) : 0;
   return {start, close, evalEnd, target, totalDays, elapsed, remDays, inEval: diffDays(close, today) > 0,
-          totalRegs, totalGw, totalSpend, lastSpend, cpa, convRate, pace, required, cum, same150, expected};
+          totalRegs, totalGw, totalSpend, totalGoogle, lastSpend, cpa, convRate, pace, required, cum, same150, expected};
 }
 
 /* ---------- render ---------- */
@@ -458,7 +465,7 @@ function renderOverview(k){
   setText('cRegs', fmtInt(k.totalRegs));
   setText('cRegsSub', `${(k.totalRegs / k.target * 100).toFixed(1)}% من ${fmtInt(k.target)}`);
   setText('cSpend', fmtMoney(k.totalSpend));
-  setText('cSpendSub', k.lastSpend ? `5 حسابات · حتى ${dShort(k.lastSpend.date)}` : 'مفيش صرف متسحب لسه');
+  setText('cSpendSub', k.lastSpend ? `ميتا (5 حسابات) حتى ${dShort(k.lastSpend.date)}${k.totalGoogle > 0 ? ' + جوجل ' + fmtMoney(k.totalGoogle) : ''}` : 'مفيش صرف متسحب لسه');
   setText('cCpa', k.cpa == null ? '—' : '$' + k.cpa.toFixed(1));
   setText('cCpaSub', `دفعة 150: $${N(state.cfg.b150_cpa_main).toFixed(1)}`);
   setText('cPace', k.pace == null ? '—' : k.pace.toFixed(1));
@@ -579,24 +586,36 @@ function renderSpend(k, today){
     const t = tot[r.account_id] = tot[r.account_id] || {s:0, c:0};
     t.s += N(r.spend); t.c += N(r.conv); all += N(r.spend);
   });
+  const rate = N(state.cfg.b151_egp_per_usd) || 0;
+  const gUsd = egp => rate ? egp / rate : 0;
+  const gBy = {}; let gEgp = 0, gClicks = 0;
+  (state.gads || []).forEach(r => {
+    gBy[r.date] = (gBy[r.date] || 0) + gUsd(N(r.cost_egp));
+    if (r.date >= k.start){ gEgp += N(r.cost_egp); gClicks += N(r.clicks); }
+  });
+  const gTot = gUsd(gEgp); all += gTot;
+  const gRow = gEgp > 0 ? `<tr><td class="name">جوجل ادز <small>(${fmtInt(Math.round(gEgp))} جنيه ÷ ${rate})</small></td><td><b>${fmtMoney(gTot)}</b></td><td>— <small>(${fmtInt(gClicks)} نقرة)</small></td><td>—</td><td>${all ? (gTot / all * 100).toFixed(1) + '%' : '—'}</td></tr>` : '';
   document.getElementById('aTotBody').innerHTML = ACCOUNTS.map(([id, name]) => {
     const t = tot[id] || {s:0, c:0};
     return `<tr class="${t.s === 0 ? 'dim' : ''}"><td class="name">${name}</td><td><b>${fmtMoney(t.s)}</b></td><td>${fmtInt(t.c)}</td>
       <td>${t.c ? fmtMoney2(t.s / t.c) : '—'}</td><td>${all ? (t.s / all * 100).toFixed(1) + '%' : '—'}</td></tr>`;
-  }).join('') + `<tr class="tot"><td class="name">الإجمالي</td><td>${fmtMoney(all)}</td><td></td><td></td><td>${all ? '100%' : '—'}</td></tr>`;
+  }).join('') + gRow + `<tr class="tot"><td class="name">الإجمالي</td><td>${fmtMoney(all)}</td><td></td><td></td><td>${all ? '100%' : '—'}</td></tr>`;
 
   // daily per account (last 14 synced days)
   const by = {};
   state.acc.forEach(r => { (by[r.date] = by[r.date] || {})[r.account_id] = (by[r.date][r.account_id] || 0) + N(r.spend); });
+  Object.keys(gBy).forEach(dt => { (by[dt] = by[dt] || {}).google = gBy[dt]; });
+  const COLS = Object.keys(gBy).length ? [...ACCOUNTS, ['google', 'جوجل ادز']] : ACCOUNTS;
   const dates = Object.keys(by).sort().reverse().slice(0, 14);
-  setText('accHint', `آخر ${dates.length} يوم صرفهم اتسحب · هدف التخفيض: $${tgt}/يوم لكل الحسابات مجموعة.`);
-  document.getElementById('aHead').innerHTML = '<th>التاريخ</th>' + ACCOUNTS.map(a => `<th>${a[1]}</th>`).join('') + '<th>الإجمالي</th><th>عن الهدف</th>';
+  setText('accHint', `آخر ${dates.length} يوم · المرجع اليومي: $${tgt} لكل الحسابات مجموعة (ميتا + جوجل)${rate ? ' · جوجل بيصرف بالجنيه ومحوّل بسعر ' + rate + ' جنيه للدولار' : ''}.`);
+  document.getElementById('aHead').innerHTML = '<th>التاريخ</th>' + COLS.map(a => `<th>${a[1]}</th>`).join('') + '<th>الإجمالي</th><th>عن الهدف</th>';
   const body = document.getElementById('aBody');
-  if (!dates.length){ body.innerHTML = `<tr><td colspan="${ACCOUNTS.length + 3}" class="empty">مفيش صرف متسحب.</td></tr>`; return; }
+  if (!dates.length){ body.innerHTML = `<tr><td colspan="${COLS.length + 3}" class="empty">مفيش صرف متسحب.</td></tr>`; return; }
   body.innerHTML = dates.map(dt => {
-    const v = ACCOUNTS.map(([id]) => by[dt][id] || 0), t = v.reduce((s, x) => s + x, 0), over = t - tgt;
-    return `<tr><td>${dShort(dt)}${dt < k.start ? ' <small>(قبل 151)</small>' : ''}</td>${v.map(x => `<td>${fmtMoney(x)}</td>`).join('')}<td><b>${fmtMoney(t)}</b></td>
-      <td class="${over > 0 ? 'over' : 'under'}">${over > 0 ? '+' + fmtMoney(over) : '✔ ' + fmtMoney(-over)}</td></tr>`;
+    const v = COLS.map(([id]) => by[dt][id] || 0), t = v.reduce((s, x) => s + x, 0), over = t - tgt;
+    const metaPending = lastMetaDate && dt > lastMetaDate;
+    return `<tr><td>${dShort(dt)}${dt < k.start ? ' <small>(قبل 151)</small>' : ''}</td>${v.map((x, i) => `<td>${metaPending && COLS[i][0] !== 'google' ? '<small style="color:#98a6ad">يتسحب</small>' : fmtMoney(x)}</td>`).join('')}<td><b>${fmtMoney(t)}</b>${metaPending ? ' <small>(جوجل بس)</small>' : ''}</td>
+      <td class="${metaPending ? '' : over > 0 ? 'over' : 'under'}">${metaPending ? '—' : over > 0 ? '+' + fmtMoney(over) : '✔ ' + fmtMoney(-over)}</td></tr>`;
   }).join('');
 }
 
@@ -664,11 +683,15 @@ function renderDaily(today){
   const rows = [...state.daily].reverse(), body = document.getElementById('dBody');
   if (!rows.length){ body.innerHTML = '<tr><td colspan="9" class="empty">لا توجد أيام بعد.</td></tr>'; return; }
   body.innerHTML = rows.map(r => {
-    const pending = N(r.spend) === 0 && r.date >= addDays(today, -1);
+    const pending = metaSp(r) === 0 && (lastMetaDate ? r.date > lastMetaDate : r.date >= addDays(today, -1));
+    const g = googleSp(r);
+    const spendCell = pending
+      ? `<small style="color:#98a6ad">ميتا يتسحب بكرة</small>${g > 0 ? `<br><small>جوجل ${fmtMoney(g)}</small>` : ''}`
+      : `<span title="ميتا ${fmtMoney(metaSp(r))} + جوجل ${fmtMoney(g)}">${fmtMoney(r.spend)}</span>${g > 0 ? `<br><small style="color:#98a6ad">منها جوجل ${fmtMoney(g)}</small>` : ''}`;
     return `<tr><td>${dShort(r.date)}${r.phase === 'eval' ? ' <small>(تقييم)</small>' : ''}</td>
       <td><b>${fmtInt(r.regs)}</b></td><td>${fmtInt(r.gateway_regs)}</td>
-      <td>${pending ? '<small style="color:#98a6ad">يتسحب بكرة</small>' : fmtMoney(r.spend)}</td><td>${pending ? '—' : fmtInt(r.conv)}</td>
-      <td>${fmtMoney1(r.cpa_day)}</td><td>${fmtInt(r.cum_regs)}</td><td>${fmtMoney1(r.cum_cpa)}</td>
+      <td>${spendCell}</td><td>${pending ? '—' : fmtInt(r.conv)}</td>
+      <td>${pending ? '—' : fmtMoney1(r.cpa_day)}</td><td>${fmtInt(r.cum_regs)}</td><td>${pending ? '—' : fmtMoney1(r.cum_cpa)}</td>
       <td>${r.required_per_day == null ? '—' : N(r.required_per_day).toFixed(1)}</td></tr>`;
   }).join('');
 }
