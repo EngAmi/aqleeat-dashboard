@@ -493,7 +493,7 @@ function renderOverview(k){
     ['المعدل اليومي (آخر 7 أيام)', k.pace == null ? '—' : k.pace.toFixed(1) + '/يوم', k.required == null ? '—' : `المطلوب: ${k.required.toFixed(1)}/يوم`, st(k.pace != null && k.required != null && k.pace >= k.required, k.pace == null)],
     ['معدل التحويل (محادثة ← تسجيل)', k.convRate == null ? '—' : k.convRate.toFixed(2) + '%', `دفعة 150: ${N(state.cfg.b150_conv_rate).toFixed(1)}%`, st(k.convRate != null && k.convRate >= N(state.cfg.b150_conv_rate), k.convRate == null)],
     ['التراكمي', fmtInt(k.totalRegs), `دفعة 150 في نفس اليوم: ${fmtInt(k.same150)}`, st(k.totalRegs >= k.same150, k.elapsed === 0)],
-    ['الصرف اليومي (آخر يوم متسحب)', lastDaySpend == null ? '—' : fmtMoney(lastDaySpend), `هدف التخفيض: $${tgtSpend}`, st(lastDaySpend != null && lastDaySpend <= tgtSpend, lastDaySpend == null)],
+    ['الصرف اليومي (آخر يوم متسحب)', lastDaySpend == null ? '—' : fmtMoney(lastDaySpend), `المرجع اليومي: $${tgtSpend}`, st(lastDaySpend != null && lastDaySpend <= tgtSpend, lastDaySpend == null)],
     ['نسبة البوابة', gwShare == null ? '—' : gwShare.toFixed(1) + '%', `دفعة 150: ${gw150.toFixed(1)}%`, gwShare == null ? st(false, true) : '<span class="st-wait">للمتابعة</span>'],
   ];
   document.getElementById('hBody').innerHTML = rows.map(r => `<tr><td class="name">${r[0]}</td><td><b>${r[1]}</b></td><td>${r[2]}</td><td>${r[3]}</td></tr>`).join('');
